@@ -1,5 +1,0 @@
-# Python dependencies for Clash of Clans Donation Bot
-opencv-python>=4.5.5
-pywin32>=304
-PyGetWindow>=0.0.9
-psutil>=5.9.0

@@ -1,8 +1,0 @@
-[BOOT] donation_core.exe started
-[OK] Engine initialized
-[BOOT] donation_core.exe started
-[OK] Engine initialized
-[BOOT] donation_core.exe started
-[OK] Engine initialized
-[BOOT] donation_core.exe started
-[OK] Engine initialized

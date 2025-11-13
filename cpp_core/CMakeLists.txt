@@ -6,9 +6,10 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # Set OpenCV directory (modify this path to your OpenCV installation)
 set(OpenCV_DIR "C:/opencv/build" CACHE PATH "OpenCV directory")
+list(APPEND CMAKE_PREFIX_PATH "C:/opencv/build")
 
 # Find OpenCV
-find_package(OpenCV REQUIRED)
+find_package(OpenCV REQUIRED HINTS "C:/opencv/build")
 
 # Include nlohmann/json (header-only library)
 # Download from: https://github.com/nlohmann/json/releases

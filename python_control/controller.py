@@ -1,9 +1,9 @@
 """
 =====================================================
-Clash of Clans Donation Bot - Python Controller
+Clash of Clans Donation Bot - Python Controller (Final Auto-Troop Click)
 =====================================================
-Orchestrates C++ engine, window detection, and
-donation automation with full error handling.
+Automates donations by clicking the detected 'Donate'
+button and then clicking all troop slot coordinates.
 =====================================================
 """
 
@@ -22,14 +22,13 @@ try:
     import pygetwindow as gw
     import win32gui
     import win32con
-    import psutil
 except ImportError as e:
-    print(f"[ERROR] Missing required module: {e}")
-    print("Install with: pip install pywin32 pygetwindow psutil")
+    print(f"[ERROR] Missing module: {e}")
+    print("Install it using: pip install pywin32 pygetwindow")
     sys.exit(1)
 
 # =====================================================
-# LOGGING CONFIGURATION
+# LOGGING
 # =====================================================
 
 logging.basicConfig(
@@ -40,48 +39,32 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 # =====================================================
-# WINDOW DETECTOR
+# WINDOW HANDLER
 # =====================================================
 
 class WindowDetector:
-    """Detects and manages emulator windows"""
-    
     EMULATOR_NAMES = [
         "Clash of Clans - FasaluRahmanfrkp",
-        "LDPlayer",
-        "BlueStacks",
-        "Google Play Games",
-        "NoxPlayer",
-        "MEmu",
-        "Clash of Clans"
+        "BlueStacks", "LDPlayer", "NoxPlayer",
+        "MEmu", "Google Play Games", "Clash of Clans"
     ]
-    
+
     @staticmethod
     def find_emulator_window() -> Optional[int]:
-        """Find the emulator window and return its HWND"""
-        logger.info("Searching for emulator window...")
-        
         try:
-            # Get all windows
             windows = gw.getAllWindows()
-            
-            for window in windows:
-                for emulator in WindowDetector.EMULATOR_NAMES:
-                    if emulator.lower() in window.title.lower() and window.visible:
-                        hwnd = win32gui.FindWindow(None, window.title)
-                        logger.info(f"Found window: '{window.title}' (HWND: {hwnd})")
+            for win in windows:
+                for name in WindowDetector.EMULATOR_NAMES:
+                    if name.lower() in win.title.lower() and win.visible:
+                        hwnd = win32gui.FindWindow(None, win.title)
+                        logger.info(f"Found window: '{win.title}' (HWND: {hwnd})")
                         return hwnd
-            
-            logger.error("No emulator window found")
-            return None
-            
         except Exception as e:
             logger.error(f"Window detection error: {e}")
-            return None
-    
+        return None
+
     @staticmethod
     def bring_to_foreground(hwnd: int) -> bool:
-        """Bring window to foreground"""
         try:
             win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
             win32gui.SetForegroundWindow(hwnd)
@@ -89,366 +72,180 @@ class WindowDetector:
             logger.info("Window brought to foreground")
             return True
         except Exception as e:
-            logger.error(f"Failed to bring window to foreground: {e}")
+            logger.error(f"Failed to bring window forward: {e}")
             return False
 
 # =====================================================
-# C++ ENGINE INTERFACE
+# C++ ENGINE WRAPPER
 # =====================================================
 
 class CPPEngine:
-    """Manages communication with C++ core engine"""
-    
     def __init__(self, exe_path: str):
         self.exe_path = exe_path
         self.process: Optional[subprocess.Popen] = None
         self.running = False
-        self.command_timeout = 10.0
-        self.stderr_thread: Optional[threading.Thread] = None
-        
+
     def start(self) -> bool:
-        """Start the C++ engine subprocess"""
         if not os.path.exists(self.exe_path):
             logger.error(f"C++ engine not found: {self.exe_path}")
             return False
-        
         try:
-            logger.info(f"Starting C++ engine: {self.exe_path}")
+            abs_path = str(Path(self.exe_path).absolute())
             self.process = subprocess.Popen(
-                [self.exe_path],
+                [abs_path],
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 text=True,
                 bufsize=1,
-                universal_newlines=True
+                universal_newlines=True,
+                cwd=os.path.dirname(abs_path)
             )
-            
-            # Start stderr monitoring thread
-            self.stderr_thread = threading.Thread(target=self._monitor_stderr, daemon=True)
-            self.stderr_thread.start()
-            
+            time.sleep(2)
+            if self.process.poll() is not None:
+                logger.error("C++ engine failed to start")
+                return False
+            threading.Thread(target=self._stderr_thread, daemon=True).start()
             self.running = True
-            logger.info("C++ engine started successfully")
-            time.sleep(1)  # Give it time to initialize
             return True
-            
         except Exception as e:
-            logger.error(f"Failed to start C++ engine: {e}")
+            logger.error(f"Engine start error: {e}")
             return False
-    
-    def _monitor_stderr(self):
-        """Monitor stderr output from C++ engine"""
+
+    def _stderr_thread(self):
         if not self.process or not self.process.stderr:
             return
-        
-        try:
-            for line in iter(self.process.stderr.readline, ''):
-                if line:
-                    print(f"[C++] {line.rstrip()}")
-        except Exception as e:
-            logger.error(f"Error monitoring stderr: {e}")
-    
-    def send_command(self, command: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Send command to C++ engine and receive response"""
+        for line in iter(self.process.stderr.readline, ''):
+            if line.strip():
+                print(f"[C++] {line.strip()}")
+
+    def send(self, cmd: Dict[str, Any]) -> Dict[str, Any]:
         if not self.running or not self.process:
-            logger.error("C++ engine not running")
             return {"error": "Engine not running"}
-        
         try:
-            # Send command
-            cmd_json = json.dumps(command) + '\n'
-            self.process.stdin.write(cmd_json)
+            payload = json.dumps(cmd) + "\n"
+            self.process.stdin.write(payload)
             self.process.stdin.flush()
-            
-            # Read response with timeout
-            start_time = time.time()
-            while time.time() - start_time < self.command_timeout:
-                if self.process.poll() is not None:
-                    logger.error("C++ engine terminated unexpectedly")
-                    self.running = False
-                    return {"error": "Engine terminated"}
-                
-                line = self.process.stdout.readline()
-                if line:
-                    try:
-                        response = json.loads(line.strip())
-                        return response
-                    except json.JSONDecodeError as e:
-                        logger.error(f"Invalid JSON response: {line}")
-                        continue
-            
-            logger.error("Command timeout")
-            return {"error": "Command timeout"}
-            
+            line = self.process.stdout.readline().strip()
+            return json.loads(line) if line.startswith("{") else {"error": "No JSON response"}
         except Exception as e:
-            logger.error(f"Command error: {e}")
             return {"error": str(e)}
-    
+
     def stop(self):
-        """Stop the C++ engine"""
-        if self.process:
-            logger.info("Stopping C++ engine...")
-            try:
-                self.send_command({"action": "exit"})
-                time.sleep(0.5)
-                self.process.terminate()
-                self.process.wait(timeout=5)
-            except Exception as e:
-                logger.error(f"Error stopping engine: {e}")
-                self.process.kill()
-            
-            self.running = False
-            logger.info("C++ engine stopped")
+        if not self.process:
+            return
+        try:
+            self.send({"action": "exit"})
+            time.sleep(0.5)
+            self.process.terminate()
+            self.process.wait(timeout=2)
+        except Exception:
+            pass
+        self.running = False
+        logger.info("C++ engine stopped")
 
 # =====================================================
-# DONATION BOT CONTROLLER
+# BOT CONTROLLER
 # =====================================================
 
 class DonationBotController:
-    """Main controller for the donation bot"""
-    
-    def __init__(self, cpp_exe: str, template_path: str, troop_coords: List[tuple]):
+    def __init__(self, cpp_exe: str, template_path: str):
         self.cpp_engine = CPPEngine(cpp_exe)
         self.template_path = template_path
-        self.troop_coords = troop_coords
         self.hwnd: Optional[int] = None
         self.running = False
-        self.stats = {
-            "donations": 0,
-            "detections": 0,
-            "errors": 0,
-            "start_time": None
-        }
-    
+        self.stats = {"donations": 0, "detections": 0, "errors": 0, "start_time": None}
+
+        # === Troop Coordinates ===
+        self.troop_coords = [
+            (736, 325), (822, 322), (897, 315), (965, 318), (1025, 319), (1100, 323), (1172, 326),
+            (769, 401), (813, 409), (891, 404), (961, 409), (1043, 409), (1106, 406), (1191, 411),
+            (755, 533), (818, 537), (884, 537), (970, 545), (1047, 541), (1104, 546), (1168, 541)
+        ]
+
     def initialize(self) -> bool:
-        """Initialize the bot"""
         logger.info("=" * 60)
         logger.info("Clash of Clans Donation Bot - Initializing")
         logger.info("=" * 60)
-        
-        # Check template exists
         if not os.path.exists(self.template_path):
             logger.error(f"Template not found: {self.template_path}")
             return False
-        
-        # Find emulator window
+
         self.hwnd = WindowDetector.find_emulator_window()
         if not self.hwnd:
-            logger.error("Please start your emulator and ensure Clash of Clans is visible")
+            logger.error("No emulator window found")
             return False
-        
-        # Bring to foreground
         WindowDetector.bring_to_foreground(self.hwnd)
-        
-        # Start C++ engine
         if not self.cpp_engine.start():
             return False
-        
-        # Initialize engine
-        logger.info("Initializing C++ engine...")
-        response = self.cpp_engine.send_command({
+
+        response = self.cpp_engine.send({
             "action": "init",
             "hwnd": self.hwnd,
             "template": str(Path(self.template_path).absolute())
         })
-        
-        if not response or "error" in response:
-            logger.error(f"Engine initialization failed: {response}")
+        if "error" in response:
+            logger.error(f"Initialization error: {response['error']}")
             return False
-        
-        logger.info("Initialization complete!")
+
         self.stats["start_time"] = datetime.now()
+        logger.info("✓ Initialization complete!")
         return True
-    
-    def detect_donate_button(self) -> Optional[Dict[str, Any]]:
-        """Detect the donation button"""
-        response = self.cpp_engine.send_command({"action": "capture"})
-        
-        if not response or "error" in response:
-            logger.error(f"Detection error: {response}")
-            self.stats["errors"] += 1
-            return None
-        
-        if response.get("found"):
-            self.stats["detections"] += 1
-            logger.info(f"✓ Button detected at ({response['x']}, {response['y']}) "
-                       f"confidence: {response['confidence']:.2f}")
-        
-        return response
-    
+
     def perform_donation(self, button_x: int, button_y: int) -> bool:
-        """Perform the donation sequence"""
-        try:
-            # Click donation button
-            logger.info("Clicking donation button...")
-            response = self.cpp_engine.send_command({
-                "action": "click",
-                "x": button_x,
-                "y": button_y
-            })
-            
-            if not response or "error" in response:
-                logger.error(f"Button click failed: {response}")
-                return False
-            
-            time.sleep(0.5)
-            
-            # Click troop coordinates
-            logger.info(f"Donating troops ({len(self.troop_coords)} clicks)...")
-            coords_json = [{"x": x, "y": y} for x, y in self.troop_coords]
-            response = self.cpp_engine.send_command({
-                "action": "click_sequence",
-                "coords": coords_json
-            })
-            
-            if not response or "error" in response:
-                logger.error(f"Troop donation failed: {response}")
-                return False
-            
-            self.stats["donations"] += 1
-            logger.info(f"✓ Donation complete! Total donations: {self.stats['donations']}")
-            return True
-            
-        except Exception as e:
-            logger.error(f"Donation error: {e}")
-            self.stats["errors"] += 1
+        logger.info("Clicking donation button...")
+        click_resp = self.cpp_engine.send({"action": "click", "x": button_x, "y": button_y})
+        if "error" in click_resp:
+            logger.error(click_resp["error"])
             return False
-    
-    def print_statistics(self):
-        """Print current statistics"""
-        if self.stats["start_time"]:
-            elapsed = (datetime.now() - self.stats["start_time"]).total_seconds()
-            hours = int(elapsed // 3600)
-            minutes = int((elapsed % 3600) // 60)
-            
-            logger.info("=" * 60)
-            logger.info(f"Runtime: {hours}h {minutes}m | "
-                       f"Donations: {self.stats['donations']} | "
-                       f"Detections: {self.stats['detections']} | "
-                       f"Errors: {self.stats['errors']}")
-            logger.info("=" * 60)
-    
-    def run(self, scan_interval: float = 2.0):
-        """Main bot loop"""
+
+        logger.info("Waiting for donation window...")
+        time.sleep(1.0)
+
+        # Click all troop coordinates
+        logger.info(f"Clicking {len(self.troop_coords)} troop slots...")
+        for x, y in self.troop_coords:
+            resp = self.cpp_engine.send({"action": "click", "x": x, "y": y})
+            if "error" in resp:
+                logger.error(f"Click failed at ({x},{y}) -> {resp['error']}")
+            time.sleep(0.15)
+
+        logger.info("✓ Donation complete")
+        self.stats["donations"] += 1
+        return True
+
+    def detect_and_donate(self):
+        result = self.cpp_engine.send({"action": "capture"})
+        if not result or "error" in result or not result.get("found"):
+            return False
+        self.stats["detections"] += 1
+        logger.info(f"✓ Button detected at ({result['x']},{result['y']}) conf={result.get('confidence', 0):.2f}")
+        return self.perform_donation(result["x"], result["y"])
+
+    def run(self, interval: float = 3.0):
         if not self.initialize():
-            logger.error("Initialization failed. Exiting.")
             return
-        
         self.running = True
-        logger.info(f"Bot is running! Scanning every {scan_interval}s")
-        logger.info("Press Ctrl+C to stop")
-        
-        consecutive_errors = 0
-        max_consecutive_errors = 5
-        
+        logger.info(f"Bot running — scan every {interval:.1f}s")
         try:
             while self.running:
-                try:
-                    # Detect button
-                    result = self.detect_donate_button()
-                    
-                    if result and result.get("found"):
-                        # Perform donation
-                        if self.perform_donation(result["x"], result["y"]):
-                            consecutive_errors = 0
-                            # Wait longer after donation
-                            time.sleep(5)
-                        else:
-                            consecutive_errors += 1
-                    else:
-                        consecutive_errors = 0
-                    
-                    # Check for too many errors
-                    if consecutive_errors >= max_consecutive_errors:
-                        logger.error(f"Too many consecutive errors ({consecutive_errors}). "
-                                   "Restarting engine...")
-                        self.restart_engine()
-                        consecutive_errors = 0
-                    
-                    # Print stats periodically
-                    if self.stats["detections"] % 10 == 0 and self.stats["detections"] > 0:
-                        self.print_statistics()
-                    
-                    # Wait before next scan
-                    time.sleep(scan_interval)
-                    
-                except KeyboardInterrupt:
-                    raise
-                except Exception as e:
-                    logger.error(f"Loop error: {e}")
-                    consecutive_errors += 1
-                    time.sleep(2)
-        
+                self.detect_and_donate()
+                time.sleep(interval)
         except KeyboardInterrupt:
-            logger.info("Keyboard interrupt received")
-        
+            logger.info("User stopped bot")
         finally:
-            self.shutdown()
-    
-    def restart_engine(self):
-        """Restart the C++ engine"""
-        logger.info("Restarting C++ engine...")
-        self.cpp_engine.stop()
-        time.sleep(2)
-        
-        if self.cpp_engine.start():
-            response = self.cpp_engine.send_command({
-                "action": "init",
-                "hwnd": self.hwnd,
-                "template": str(Path(self.template_path).absolute())
-            })
-            if not response or "error" in response:
-                logger.error("Engine restart failed")
-                self.running = False
-        else:
-            logger.error("Failed to restart engine")
-            self.running = False
-    
-    def shutdown(self):
-        """Graceful shutdown"""
-        logger.info("Shutting down...")
-        self.running = False
-        self.print_statistics()
-        self.cpp_engine.stop()
-        logger.info("Shutdown complete")
+            self.cpp_engine.stop()
+            logger.info("Shutdown complete")
 
 # =====================================================
-# MAIN ENTRY POINT
+# MAIN
 # =====================================================
 
 def main():
-    # Configuration
-    CPP_EXE = "../cpp_core/donation_core.exe"
-    TEMPLATE_IMAGE = "../assets/donate_button.png"
-    
-    # Troop donation coordinates (adjust for your emulator resolution)
-    # These should be the coordinates of your troop slots
-    TROOP_COORDS = [
-        (300, 500),  # First troop slot
-        (400, 500),  # Second troop slot
-        (500, 500),  # Third troop slot (adjust as needed)
-    ]
-    
-    # Validate paths
-    if not os.path.exists(CPP_EXE):
-        logger.error(f"C++ engine not found: {CPP_EXE}")
-        logger.error("Please compile donation_core.cpp first")
-        return
-    
-    if not os.path.exists(TEMPLATE_IMAGE):
-        logger.error(f"Template image not found: {TEMPLATE_IMAGE}")
-        logger.error("Please add donate_button.png to the assets folder")
-        return
-    
-    # Create and run bot
-    bot = DonationBotController(
-        cpp_exe=CPP_EXE,
-        template_path=TEMPLATE_IMAGE,
-        troop_coords=TROOP_COORDS
-    )
-    
-    bot.run(scan_interval=2.0)
+    CPP_EXE = "cpp_core/donation_core.exe"
+    TEMPLATE = "assets/donate_button.png"
+    bot = DonationBotController(CPP_EXE, TEMPLATE)
+    bot.run(interval=3.0)
 
 if __name__ == "__main__":
     main()

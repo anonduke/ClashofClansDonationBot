@@ -1,0 +1,3 @@
+C:/AI_Projects/ClashofClansDonationBot/cpp_core/build/CMakeFiles/donation_core.dir
+C:/AI_Projects/ClashofClansDonationBot/cpp_core/build/CMakeFiles/edit_cache.dir
+C:/AI_Projects/ClashofClansDonationBot/cpp_core/build/CMakeFiles/rebuild_cache.dir
