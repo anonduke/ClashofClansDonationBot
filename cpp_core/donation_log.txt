@@ -1,0 +1,10 @@
+[BOOT] donation_core.exe started
+[TEST] Running self-test...
+❌ No emulator found.
+✅ OpenCV functional — wrote opencv_test.jpg
+[DONE] Self-test complete.
+[BOOT] donation_core.exe started
+[TEST] Running self-test...
+❌ No emulator found.
+✅ OpenCV functional — wrote opencv_test.jpg
+[DONE] Self-test complete.
